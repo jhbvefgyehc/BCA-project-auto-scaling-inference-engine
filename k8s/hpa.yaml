@@ -1,0 +1,51 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Horizontal Pod Autoscaler (HPA)
+#
+# Watches CPU usage of the inference-engine pods.
+# When average CPU > 50%, adds a new pod (up to 5).
+# When CPU drops < 50% for 5 min, removes pods (down to 1).
+#
+# NOTE: Requires metrics-server to be running.
+#       Run: kubectl apply -f k8s/metrics-server/components.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inference-engine-hpa
+  namespace: inference-engine
+  labels:
+    app: inference-engine
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inference-engine
+
+  minReplicas: 1
+  maxReplicas: 5
+
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50   # Scale up when CPU > 50%
+
+  behavior:
+    # Scale UP fast (when traffic spikes, add pods quickly)
+    scaleUp:
+      stabilizationWindowSeconds: 30   # Wait 30s before scaling up
+      policies:
+        - type: Pods
+          value: 2                       # Add up to 2 pods at once
+          periodSeconds: 30
+
+    # Scale DOWN slowly (don't remove pods too quickly, risk of thrashing)
+    scaleDown:
+      stabilizationWindowSeconds: 300   # Wait 5min before scaling down
+      policies:
+        - type: Pods
+          value: 1                       # Remove 1 pod at a time
+          periodSeconds: 60

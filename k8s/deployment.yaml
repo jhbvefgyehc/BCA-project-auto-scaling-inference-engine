@@ -1,0 +1,125 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# BCA Project - Kubernetes Deployment
+#
+# KEY FIXES from Sprint 1–4:
+#
+# 1. READINESS PROBE on /health → K8s only marks pod as "1/1 Ready" after
+#    the model has finished loading. Traffic is NOT sent until then.
+#    This is what caused the "0/1" problem before — no probe at all.
+#
+# 2. LIVENESS PROBE → K8s auto-restarts a pod if it becomes unhealthy.
+#
+# 3. MEMORY LIMITS → 1.5Gi (BERT/DistilBERT needs ~900MB). 512Mi caused
+#    OOMKill which silently crashed pods mid-request.
+#
+# 4. preStop hook → gives the pod 15s to drain in-flight requests before
+#    K8s kills it. Prevents mid-request drops during scale-down.
+# ─────────────────────────────────────────────────────────────────────────────
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-engine
+  namespace: inference-engine
+  labels:
+    app: inference-engine
+    version: "2.0"
+    project: bca-auto-scaling
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inference-engine
+  # Rolling update: always keep at least 1 pod alive during updates
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0   # Never go below desired during update
+  template:
+    metadata:
+      labels:
+        app: inference-engine
+        version: "2.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8000"
+    spec:
+      # ── Graceful Shutdown ──────────────────────────────────────────────────
+      terminationGracePeriodSeconds: 30
+
+      containers:
+        - name: inference-engine
+          image: inference-engine:latest
+          imagePullPolicy: Never          # Use local Minikube image
+
+          ports:
+            - containerPort: 8000
+              name: http
+              protocol: TCP
+
+          # ── Environment ─────────────────────────────────────────────────────
+          env:
+            - name: TRANSFORMERS_CACHE
+              value: /app/model_cache
+            - name: HF_HOME
+              value: /app/model_cache
+
+          # ── Resources ───────────────────────────────────────────────────────
+          # requests = what K8s reserves on the node
+          # limits   = hard cap (pod is killed if exceeded)
+          # HPA uses the requests value to calculate CPU percentage
+          resources:
+            requests:
+              cpu: "250m"        # 0.25 core reserved
+              memory: "900Mi"    # Minimum needed for model
+            limits:
+              cpu: "1000m"       # Max 1 full core
+              memory: "1500Mi"   # Hard cap — enough headroom above 900Mi
+
+          # ── Readiness Probe ─────────────────────────────────────────────────
+          # Pod is only marked "Ready" (1/1) when /health returns 200.
+          # /health returns 503 while model is loading → traffic waits.
+          # This is the CORE FIX for the "0/1 during presentation" problem.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10   # Wait 10s before first check
+            periodSeconds: 5          # Check every 5s
+            failureThreshold: 12      # Allow up to 60s for model to load
+            successThreshold: 1
+            timeoutSeconds: 3
+
+          # ── Liveness Probe ──────────────────────────────────────────────────
+          # If the pod gets stuck/deadlocked, K8s will restart it automatically.
+          # Start checking after 90s (model must be loaded by then).
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 90
+            periodSeconds: 15
+            failureThreshold: 3
+            timeoutSeconds: 5
+
+          # ── Startup Probe ───────────────────────────────────────────────────
+          # Extra time for very slow systems (old laptops etc.)
+          # Overrides liveness probe during startup phase only.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 18      # Allow up to 3 minutes total
+            timeoutSeconds: 5
+
+          # ── Graceful Shutdown ────────────────────────────────────────────────
+          lifecycle:
+            preStop:
+              exec:
+                # Sleep 15s so K8s load balancer stops routing BEFORE the pod exits.
+                # Without this, some requests get dropped during scale-down.
+                command: ["/bin/sh", "-c", "sleep 15"]

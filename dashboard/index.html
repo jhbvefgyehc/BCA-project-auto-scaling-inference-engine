@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BCA Project – Auto-Scaling Inference Engine Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<style>
+  /* ── Reset & Base ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:        #0a0e1a;
+    --surface:   #111827;
+    --surface2:  #1a2236;
+    --border:    #1e2d45;
+    --primary:   #3b82f6;
+    --success:   #22c55e;
+    --warning:   #f59e0b;
+    --danger:    #ef4444;
+    --text:      #e2e8f0;
+    --muted:     #64748b;
+    --accent:    #818cf8;
+  }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  /* ── Header ── */
+  header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .header-left h1 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #60a5fa, #818cf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .header-left p { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+  .header-right { display: flex; align-items: center; gap: 1rem; }
+  .api-input-row { display: flex; gap: 0.5rem; align-items: center; }
+  .api-input-row input {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.4rem 0.75rem;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    width: 220px;
+  }
+  .api-input-row input:focus { outline: none; border-color: var(--primary); }
+  .btn {
+    padding: 0.4rem 1rem;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 600;
+    transition: opacity .2s;
+  }
+  .btn:hover { opacity: .85; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-success { background: var(--success); color: #fff; }
+  .btn-danger  { background: var(--danger);  color: #fff; }
+  .btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .status-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    display: inline-block;
+  }
+  .status-dot.online  { background: var(--success); box-shadow: 0 0 8px var(--success); animation: pulse 2s infinite; }
+  .status-dot.offline { background: var(--danger); }
+  .status-dot.loading { background: var(--warning); animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  /* ── Layout ── */
+  main { padding: 1.5rem 2rem; }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+  }
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+  }
+  .card-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--muted);
+  }
+  .card-badge {
+    font-size: 0.65rem;
+    padding: 2px 8px;
+    border-radius: 20px;
+    background: var(--surface2);
+    color: var(--muted);
+  }
+  .card-badge.live { background: rgba(34,197,94,.15); color: var(--success); }
+
+  /* ── Stat Cards ── */
+  .stat-value {
+    font-size: 2.2rem;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.02em;
+  }
+  .stat-unit { font-size: 1rem; font-weight: 400; color: var(--muted); margin-left: 4px; }
+  .stat-label { font-size: 0.75rem; color: var(--muted); margin-top: 0.35rem; }
+  .stat-delta {
+    font-size: 0.7rem;
+    padding: 2px 6px;
+    border-radius: 4px;
+    margin-top: 0.4rem;
+    display: inline-block;
+  }
+  .stat-delta.up   { background: rgba(34,197,94,.15); color: var(--success); }
+  .stat-delta.down { background: rgba(239,68,68,.15);  color: var(--danger); }
+  .stat-delta.neutral { background: rgba(100,116,139,.15); color: var(--muted); }
+
+  /* ── Charts ── */
+  .chart-wrap { position: relative; height: 200px; }
+  .chart-wrap-tall { position: relative; height: 260px; }
+
+  /* ── Pods ── */
+  .pods-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+  }
+  .pod-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.4rem 0.7rem;
+    font-size: 0.72rem;
+    transition: all .3s;
+  }
+  .pod-chip.ready   { border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.06); }
+  .pod-chip.starting{ border-color: rgba(245,158,11,.4); background: rgba(245,158,11,.06); }
+  .pod-chip.terminating { border-color: rgba(239,68,68,.4); background: rgba(239,68,68,.06); opacity:.6; }
+  .pod-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .pod-chip.ready     .pod-dot { background: var(--success); }
+  .pod-chip.starting  .pod-dot { background: var(--warning); animation: pulse 1s infinite; }
+  .pod-chip.terminating .pod-dot { background: var(--danger); }
+
+  /* ── Recent Predictions ── */
+  .pred-list { display: flex; flex-direction: column; gap: 0.4rem; max-height: 280px; overflow-y: auto; }
+  .pred-list::-webkit-scrollbar { width: 4px; }
+  .pred-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .pred-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.5rem 0.6rem;
+    background: var(--surface2);
+    border-radius: 8px;
+    font-size: 0.72rem;
+    border-left: 3px solid transparent;
+    animation: slideIn .3s ease;
+  }
+  @keyframes slideIn { from{opacity:0;transform:translateY(-4px)} to{opacity:1;transform:none} }
+  .pred-item.positive { border-left-color: var(--success); }
+  .pred-item.negative { border-left-color: var(--danger); }
+  .pred-badge {
+    font-size: 0.65rem;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .pred-badge.positive { background: rgba(34,197,94,.15); color: var(--success); }
+  .pred-badge.negative { background: rgba(239,68,68,.15);  color: var(--danger); }
+  .pred-text { color: var(--muted); line-height: 1.4; flex: 1; }
+  .pred-score { color: var(--accent); font-weight: 600; flex-shrink: 0; }
+
+  /* ── Test Panel ── */
+  .test-area {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    margin-top: 0.75rem;
+  }
+  .test-area textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.6rem;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    resize: vertical;
+    min-height: 70px;
+    font-family: inherit;
+  }
+  .test-area textarea:focus { outline: none; border-color: var(--primary); }
+  .test-controls { display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap; }
+  .test-result {
+    margin-top: 0.5rem;
+    padding: 0.6rem;
+    background: var(--bg);
+    border-radius: 6px;
+    font-size: 0.75rem;
+    min-height: 36px;
+    color: var(--muted);
+    font-family: 'Consolas', monospace;
+  }
+
+  /* ── Log Stream ── */
+  .log-stream {
+    background: #020817;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem;
+    height: 140px;
+    overflow-y: auto;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 0.7rem;
+  }
+  .log-stream::-webkit-scrollbar { width: 4px; }
+  .log-stream::-webkit-scrollbar-thumb { background: var(--border); }
+  .log-entry { line-height: 1.6; }
+  .log-entry .ts { color: var(--muted); }
+  .log-entry .msg-ok  { color: #4ade80; }
+  .log-entry .msg-err { color: #f87171; }
+  .log-entry .msg-inf { color: #60a5fa; }
+  .log-entry .msg-warn{ color: #fbbf24; }
+
+  /* ── HPA Bar ── */
+  .hpa-row { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+  .hpa-label { font-size: 0.72rem; color: var(--muted); width: 100px; flex-shrink: 0; }
+  .hpa-bar-bg { flex: 1; height: 8px; background: var(--surface2); border-radius: 4px; overflow: hidden; }
+  .hpa-bar-fill { height: 100%; border-radius: 4px; transition: width .6s ease; }
+  .hpa-val { font-size: 0.72rem; font-weight: 700; width: 40px; text-align: right; flex-shrink: 0; }
+
+  /* ── Footer ── */
+  footer {
+    text-align: center;
+    padding: 1rem;
+    font-size: 0.7rem;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+  }
+
+  @media (max-width: 900px) {
+    .grid-4 { grid-template-columns: repeat(2,1fr); }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    main { padding: 1rem; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <h1>⚡ BCA Project – Auto-Scaling Inference Engine</h1>
+    <p>Real-time monitoring dashboard &nbsp;·&nbsp; Sentiment Analysis API &nbsp;·&nbsp; Kubernetes HPA</p>
+  </div>
+  <div class="header-right">
+    <span id="connectionStatus" class="status-dot offline"></span>
+    <span id="connectionLabel" style="font-size:.75rem;color:var(--muted)">Disconnected</span>
+    <div class="api-input-row">
+      <input type="text" id="apiUrl" placeholder="http://&lt;minikube-ip&gt;:30080" value="http://localhost:30080" />
+      <button class="btn btn-primary" onclick="connect()">Connect</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ── Stat Cards ── -->
+  <div class="grid-4">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Requests / sec</span>
+        <span class="card-badge live" id="rpsLive">LIVE</span>
+      </div>
+      <div class="stat-value" id="statRps">—</div>
+      <div class="stat-label">Current throughput</div>
+      <div class="stat-delta neutral" id="statRpsDelta">—</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Avg Latency</span>
+        <span class="card-badge">ms</span>
+      </div>
+      <div class="stat-value" id="statLatency">—</div>
+      <div class="stat-label">Average response time</div>
+      <div class="stat-delta neutral" id="statLatencyDelta">—</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Total Requests</span>
+        <span class="card-badge">all time</span>
+      </div>
+      <div class="stat-value" id="statTotal">—</div>
+      <div class="stat-label">Requests served</div>
+      <div class="stat-delta neutral" id="statErrors">—</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Model Status</span>
+        <span class="card-badge" id="modelBadge">—</span>
+      </div>
+      <div class="stat-value" id="statModel" style="font-size:1.4rem">—</div>
+      <div class="stat-label">Pod: <span id="statPod" style="color:var(--accent)">—</span></div>
+      <div class="stat-delta neutral" id="statUptime">—</div>
+    </div>
+  </div>
+
+  <!-- ── Charts Row ── -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📈 Traffic – Requests/sec (last 2 min)</span>
+        <span class="card-badge live">AUTO-REFRESH</span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="rpsChart"></canvas>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">⏱ Response Latency (ms)</span>
+        <span class="card-badge live">AUTO-REFRESH</span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="latencyChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Pods + HPA Row ── -->
+  <div class="grid-3">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">🚀 Live Predictions</span>
+        <span class="card-badge live">STREAM</span>
+      </div>
+      <div class="pred-list" id="predList">
+        <div style="color:var(--muted);font-size:.75rem;text-align:center;padding:2rem">
+          Connect to the API and send a prediction to see results here
+        </div>
+      </div>
+    </div>
+    <div>
+      <!-- Pod Status -->
+      <div class="card" style="margin-bottom:1rem">
+        <div class="card-header">
+          <span class="card-title">🐳 Pod Status</span>
+          <span class="card-badge" id="podCountBadge">0 pods</span>
+        </div>
+        <div class="pods-grid" id="podsGrid">
+          <div style="color:var(--muted);font-size:.72rem">Connect to see pod status</div>
+        </div>
+        <!-- HPA Indicator -->
+        <div style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+          <div class="card-title" style="margin-bottom:.6rem">HPA AUTO-SCALER</div>
+          <div class="hpa-row">
+            <span class="hpa-label">CPU Target</span>
+            <div class="hpa-bar-bg"><div class="hpa-bar-fill" id="hpaCpuBar" style="width:0%;background:var(--primary)"></div></div>
+            <span class="hpa-val" id="hpaCpuVal">—%</span>
+          </div>
+          <div class="hpa-row">
+            <span class="hpa-label">Scale Range</span>
+            <div class="hpa-bar-bg"><div class="hpa-bar-fill" id="hpaPodsBar" style="width:20%;background:var(--accent)"></div></div>
+            <span class="hpa-val" id="hpaPodsVal">1 / 5</span>
+          </div>
+          <div style="font-size:.65rem;color:var(--muted);margin-top:.4rem">
+            Scales up at 50% CPU · Scales down after 5min idle
+          </div>
+        </div>
+      </div>
+
+      <!-- Activity Log -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">📋 Activity Log</span>
+          <button class="btn btn-secondary" style="padding:2px 8px;font-size:.65rem" onclick="clearLog()">Clear</button>
+        </div>
+        <div class="log-stream" id="logStream"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Test Panel ── -->
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">🧪 Live Prediction Tester</span>
+      <span class="card-badge">One-click test</span>
+    </div>
+    <div class="test-area">
+      <textarea id="testInput" placeholder="Type any text to analyze sentiment... e.g. 'This auto-scaling project finally works perfectly!'"></textarea>
+      <div class="test-controls">
+        <button class="btn btn-success" onclick="sendPredict()">▶ Predict</button>
+        <button class="btn btn-secondary" onclick="sendBurst(10)">⚡ Burst 10 Requests</button>
+        <button class="btn btn-secondary" onclick="sendBurst(50)">🔥 Burst 50 Requests</button>
+        <button class="btn btn-danger" onclick="sendBurst(200)">💥 Stress Test 200</button>
+      </div>
+      <div class="test-result" id="testResult">Result will appear here...</div>
+    </div>
+  </div>
+
+</main>
+<footer>BCA Project · Auto-Scaling Inference Engine · DistilBERT · FastAPI · Kubernetes HPA · Built from scratch</footer>
+
+<script>
+// ── State ────────────────────────────────────────────────────────────────────
+let apiBase = 'http://localhost:30080';
+let connected = false;
+let pollTimer = null;
+let prevRps = 0, prevLatency = 0;
+const MAX_POINTS = 60;
+const rpsHistory    = Array(MAX_POINTS).fill(null);
+const latencyHistory = Array(MAX_POINTS).fill(null);
+const timeLabels    = Array(MAX_POINTS).fill('');
+const predictions   = [];
+const MAX_PREDS     = 30;
+
+// ── Charts ───────────────────────────────────────────────────────────────────
+const chartDefaults = {
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { intersect: false, mode: 'index' },
+  plugins: { legend: { display: false } },
+  scales: {
+    x: { ticks: { color: '#475569', font: { size: 10 }, maxTicksLimit: 8 },
+         grid: { color: '#1e2d45' } },
+    y: { ticks: { color: '#475569', font: { size: 10 } },
+         grid: { color: '#1e2d45' }, beginAtZero: true },
+  },
+  animation: { duration: 300 },
+};
+
+function makeGradient(ctx, color1, color2) {
+  const g = ctx.createLinearGradient(0, 0, 0, 200);
+  g.addColorStop(0, color1);
+  g.addColorStop(1, color2);
+  return g;
+}
+
+const rpsChart = new Chart(document.getElementById('rpsChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: timeLabels,
+    datasets: [{
+      data: rpsHistory,
+      borderColor: '#3b82f6',
+      backgroundColor: 'rgba(59,130,246,0.12)',
+      borderWidth: 2,
+      fill: true,
+      tension: 0.4,
+      pointRadius: 0,
+    }]
+  },
+  options: { ...chartDefaults,
+    scales: { ...chartDefaults.scales,
+      y: { ...chartDefaults.scales.y, title: { display: true, text: 'req/s', color: '#475569', font: { size: 10 } } }
+    }
+  }
+});
+
+const latencyChart = new Chart(document.getElementById('latencyChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: timeLabels,
+    datasets: [{
+      data: latencyHistory,
+      borderColor: '#818cf8',
+      backgroundColor: 'rgba(129,140,248,0.12)',
+      borderWidth: 2,
+      fill: true,
+      tension: 0.4,
+      pointRadius: 0,
+    }]
+  },
+  options: { ...chartDefaults,
+    scales: { ...chartDefaults.scales,
+      y: { ...chartDefaults.scales.y, title: { display: true, text: 'ms', color: '#475569', font: { size: 10 } } }
+    }
+  }
+});
+
+// ── Polling ──────────────────────────────────────────────────────────────────
+function connect() {
+  apiBase = document.getElementById('apiUrl').value.replace(/\/$/, '');
+  if (pollTimer) clearInterval(pollTimer);
+  setStatus('loading');
+  poll();
+  pollTimer = setInterval(poll, 2000);
+}
+
+async function poll() {
+  try {
+    const r = await fetch(apiBase + '/stats', { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    updateDashboard(d);
+    if (!connected) {
+      setStatus('online');
+      addLog('info', `Connected to ${apiBase}`);
+    }
+    connected = true;
+  } catch (e) {
+    if (connected) addLog('error', 'Lost connection: ' + e.message);
+    connected = false;
+    setStatus('offline');
+    document.getElementById('statModel').textContent = '—';
+  }
+}
+
+function updateDashboard(d) {
+  const now = new Date().toLocaleTimeString('en', { hour12: false });
+
+  // ── Shift chart data ──
+  rpsHistory.shift();     rpsHistory.push(d.requests_per_second);
+  latencyHistory.shift(); latencyHistory.push(d.avg_latency_ms || null);
+  timeLabels.shift();     timeLabels.push(now);
+  rpsChart.update('none');
+  latencyChart.update('none');
+
+  // ── Stat cards ──
+  setStatWithDelta('statRps',     d.requests_per_second, prevRps,     'statRpsDelta',     '', 'req/s');
+  setStatWithDelta('statLatency', d.avg_latency_ms,       prevLatency, 'statLatencyDelta', '', 'ms', true);
+  prevRps     = d.requests_per_second;
+  prevLatency = d.avg_latency_ms;
+
+  setText('statTotal', d.total_requests.toLocaleString());
+  const errPct = d.total_requests > 0 ? ((d.total_errors / d.total_requests) * 100).toFixed(1) : '0.0';
+  const errEl = document.getElementById('statErrors');
+  errEl.textContent = `${d.total_errors} errors (${errPct}%)`;
+  errEl.className = 'stat-delta ' + (d.total_errors > 0 ? 'down' : 'up');
+
+  // ── Model status ──
+  const ready = d.model_status === 'ready';
+  setText('statModel', ready ? '✅ Ready' : '⏳ Loading');
+  document.getElementById('statModel').style.color = ready ? 'var(--success)' : 'var(--warning)';
+  setText('statPod', d.pod_name);
+  setText('modelBadge', ready ? 'ONLINE' : 'LOADING');
+  document.getElementById('modelBadge').className = 'card-badge ' + (ready ? 'live' : '');
+
+  const hrs = Math.floor(d.uptime_seconds / 3600);
+  const mins = Math.floor((d.uptime_seconds % 3600) / 60);
+  const secs = Math.floor(d.uptime_seconds % 60);
+  setText('statUptime', `Uptime: ${hrs}h ${mins}m ${secs}s`);
+
+  // ── Pods (simulated from pod_name — in real K8s you'd use kubectl proxy) ──
+  updatePods([{ name: d.pod_name, status: ready ? 'ready' : 'starting' }]);
+  document.getElementById('hpaPodsVal').textContent = `1 / 5`;
+  document.getElementById('hpaPodsBar').style.width = '20%';
+
+  // ── CPU bar (approximate from RPS) ──
+  const cpuEst = Math.min(100, Math.round(d.requests_per_second * 8));
+  document.getElementById('hpaCpuBar').style.width = cpuEst + '%';
+  document.getElementById('hpaCpuBar').style.background = cpuEst > 70 ? 'var(--danger)' : cpuEst > 40 ? 'var(--warning)' : 'var(--primary)';
+  document.getElementById('hpaCpuVal').textContent = cpuEst + '%';
+}
+
+function setStatWithDelta(id, val, prev, deltaId, prefix, suffix, lowerIsBetter = false) {
+  const el = document.getElementById(id);
+  if (val == null || isNaN(val)) { el.textContent = '—'; return; }
+  el.innerHTML = val.toFixed(val > 100 ? 0 : 1) + `<span class="stat-unit">${suffix}</span>`;
+  const d = document.getElementById(deltaId);
+  const diff = val - prev;
+  if (Math.abs(diff) < 0.01) { d.textContent = 'Stable'; d.className = 'stat-delta neutral'; return; }
+  const up = diff > 0;
+  const good = lowerIsBetter ? !up : up;
+  d.textContent = (up ? '▲ ' : '▼ ') + Math.abs(diff).toFixed(1) + suffix;
+  d.className = 'stat-delta ' + (good ? 'up' : 'down');
+}
+
+function setText(id, t) { document.getElementById(id).textContent = t; }
+
+function setStatus(s) {
+  const dot = document.getElementById('connectionStatus');
+  const lbl = document.getElementById('connectionLabel');
+  dot.className = 'status-dot ' + s;
+  lbl.textContent = s === 'online' ? 'Connected' : s === 'loading' ? 'Connecting...' : 'Disconnected';
+}
+
+// ── Pods ─────────────────────────────────────────────────────────────────────
+function updatePods(pods) {
+  const grid = document.getElementById('podsGrid');
+  grid.innerHTML = '';
+  pods.forEach(p => {
+    const chip = document.createElement('div');
+    chip.className = 'pod-chip ' + p.status;
+    chip.innerHTML = `<span class="pod-dot"></span><span>${p.name.slice(0,24)}</span><span style="color:var(--muted);margin-left:4px">[${p.status}]</span>`;
+    grid.appendChild(chip);
+  });
+  document.getElementById('podCountBadge').textContent = pods.length + ' pod' + (pods.length > 1 ? 's' : '');
+}
+
+// ── Predictions ───────────────────────────────────────────────────────────────
+function addPrediction(text, label, score) {
+  predictions.unshift({ text, label, score });
+  if (predictions.length > MAX_PREDS) predictions.pop();
+  renderPredictions();
+}
+
+function renderPredictions() {
+  const list = document.getElementById('predList');
+  if (predictions.length === 0) return;
+  list.innerHTML = '';
+  predictions.slice(0, 15).forEach(p => {
+    const el = document.createElement('div');
+    el.className = 'pred-item ' + p.label;
+    el.innerHTML = `
+      <span class="pred-badge ${p.label}">${p.label.toUpperCase()}</span>
+      <span class="pred-text">${escapeHtml(p.text.slice(0, 80))}${p.text.length > 80 ? '…' : ''}</span>
+      <span class="pred-score">${(p.score * 100).toFixed(0)}%</span>
+    `;
+    list.appendChild(el);
+  });
+}
+
+// ── Log ────────────────────────────────────────────────────────────────────────
+function addLog(type, msg) {
+  const log = document.getElementById('logStream');
+  const ts = new Date().toLocaleTimeString('en', { hour12: false });
+  const cls = { ok: 'msg-ok', error: 'msg-err', info: 'msg-inf', warn: 'msg-warn' }[type] || 'msg-inf';
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="ts">[${ts}]</span> <span class="${cls}">${escapeHtml(msg)}</span>`;
+  log.insertBefore(entry, log.firstChild);
+  while (log.children.length > 80) log.removeChild(log.lastChild);
+}
+
+function clearLog() { document.getElementById('logStream').innerHTML = ''; }
+
+// ── Predict ───────────────────────────────────────────────────────────────────
+async function sendPredict() {
+  const text = document.getElementById('testInput').value.trim();
+  if (!text) { alert('Please enter some text'); return; }
+  if (!connected) { alert('Not connected — click Connect first'); return; }
+  const t0 = performance.now();
+  try {
+    const r = await fetch(apiBase + '/predict', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: [text] }),
+    });
+    const d = await r.json();
+    const ms = (performance.now() - t0).toFixed(0);
+    if (r.ok) {
+      const res = d.results[0];
+      document.getElementById('testResult').innerHTML =
+        `<span style="color:var(--success)">✅ ${res.label.toUpperCase()}</span>  ` +
+        `Score: <span style="color:var(--accent)">${(res.score * 100).toFixed(1)}%</span>  ` +
+        `Latency: <span style="color:var(--warning)">${ms}ms</span>  ` +
+        `Model: <span style="color:var(--muted)">${d.model}</span>`;
+      addPrediction(text, res.label, res.score);
+      addLog('ok', `Predicted "${text.slice(0, 40)}…" → ${res.label} (${(res.score*100).toFixed(0)}%) in ${ms}ms`);
+    } else {
+      document.getElementById('testResult').textContent = 'Error: ' + JSON.stringify(d);
+      addLog('error', 'Predict failed: ' + JSON.stringify(d));
+    }
+  } catch (e) {
+    document.getElementById('testResult').textContent = 'Network error: ' + e.message;
+    addLog('error', 'Network error: ' + e.message);
+  }
+}
+
+async function sendBurst(n) {
+  if (!connected) { alert('Not connected — click Connect first'); return; }
+  const texts = [
+    "This is amazing!", "I hate this so much.", "Great work everyone.",
+    "What a terrible day.", "Kubernetes is incredible technology.",
+    "The deployment failed again.", "Finally it works perfectly!",
+    "I am very disappointed with this.", "The auto-scaling is superb!",
+    "This is the worst experience ever.",
+  ];
+  addLog('warn', `Starting burst of ${n} requests...`);
+  let ok = 0, err = 0;
+  const batch = Array.from({ length: n }, (_, i) => {
+    const t = texts[i % texts.length];
+    return fetch(apiBase + '/predict', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: [t] }),
+    }).then(r => r.json()).then(d => {
+      if (d.results) {
+        ok++;
+        addPrediction(t, d.results[0].label, d.results[0].score);
+      } else { err++; }
+    }).catch(() => { err++; });
+  });
+  await Promise.all(batch);
+  addLog('ok', `Burst complete: ${ok} success, ${err} errors`);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ── Keyboard shortcut ─────────────────────────────────────────────────────────
+document.getElementById('testInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendPredict(); }
+});
+
+// ── Auto-connect on load ──────────────────────────────────────────────────────
+addLog('info', 'Dashboard ready. Enter your API URL and click Connect.');
+addLog('info', 'Minikube URL: run  minikube ip  then use http://<ip>:30080');
+</script>
+</body>
+</html>

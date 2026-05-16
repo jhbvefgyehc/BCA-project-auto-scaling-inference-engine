@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-engine-service
+  namespace: inference-engine
+  labels:
+    app: inference-engine
+    project: bca-auto-scaling
+spec:
+  selector:
+    app: inference-engine
+  type: NodePort          # Use NodePort for Minikube (accessible via minikube ip)
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80            # Service port (cluster-internal)
+      targetPort: 8000    # Pod port
+      nodePort: 30080     # Fixed external port: http://<minikube-ip>:30080

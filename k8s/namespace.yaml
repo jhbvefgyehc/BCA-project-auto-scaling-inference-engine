@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inference-engine
+  labels:
+    project: bca-auto-scaling
+    managed-by: kubectl
